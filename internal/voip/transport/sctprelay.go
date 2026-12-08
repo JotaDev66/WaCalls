@@ -60,6 +60,10 @@ type SctpRelayManager struct {
 	onConnected func(ip string, port int)
 
 	onReceive func(data []byte)
+
+	// onLost fires when the last open relay link of the call goes away
+	// (ICE failure, DTLS/SCTP close, timeout) without a local Cleanup.
+	onLost func()
 }
 
 func NewSctpRelayManager(log *slog.Logger) *SctpRelayManager {
@@ -79,6 +83,11 @@ func (m *SctpRelayManager) SetSubscriptionSsrc(ssrc uint32) { m.subscriptionSsrc
 func (m *SctpRelayManager) SetOnConnected(fn func(ip string, port int)) { m.onConnected = fn }
 
 func (m *SctpRelayManager) SetOnReceive(fn func(data []byte)) { m.onReceive = fn }
+
+// SetOnLost registers a callback fired once media has been lost: an open relay
+// link dropped and no other link is open or still connecting. It is not fired
+// for links torn down by Cleanup.
+func (m *SctpRelayManager) SetOnLost(fn func()) { m.onLost = fn }
 
 func (m *SctpRelayManager) ResendSubscriptions() {
 	m.mu.Lock()
@@ -383,10 +392,10 @@ func (m *SctpRelayManager) failConnection(conn *relayConnection) {
 		m.mu.Unlock()
 		return
 	}
-	conn.state = relayStateFailed
-	delete(m.connections, conn.id)
+	lost := m.removeLocked(conn, relayStateFailed)
 	m.mu.Unlock()
 	m.teardown(conn)
+	m.notifyLost(lost)
 }
 
 func (m *SctpRelayManager) closeConnection(id string) {
@@ -396,10 +405,37 @@ func (m *SctpRelayManager) closeConnection(id string) {
 		m.mu.Unlock()
 		return
 	}
-	conn.state = relayStateClosed
-	delete(m.connections, id)
+	lost := m.removeLocked(conn, relayStateClosed)
 	m.mu.Unlock()
 	m.teardown(conn)
+	m.notifyLost(lost)
+}
+
+// removeLocked drops conn from the registry and reports whether that took the
+// call's media down: conn was a registered open link and nothing else is open
+// or connecting. Links already removed by Cleanup never count.
+func (m *SctpRelayManager) removeLocked(conn *relayConnection, final relayConnState) bool {
+	wasOpen := conn.state == relayStateOpen
+	conn.state = final
+	if m.connections[conn.id] != conn {
+		return false
+	}
+	delete(m.connections, conn.id)
+	if !wasOpen {
+		return false
+	}
+	for _, c := range m.connections {
+		if c.state == relayStateOpen || c.state == relayStateConnecting {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *SctpRelayManager) notifyLost(lost bool) {
+	if lost && m.onLost != nil {
+		m.onLost()
+	}
 }
 
 func (m *SctpRelayManager) teardown(conn *relayConnection) {
