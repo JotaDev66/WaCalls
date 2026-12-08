@@ -1,6 +1,7 @@
 package call
 
 import (
+	"context"
 	"wacalls/internal/voip/core"
 	"wacalls/internal/voip/transport"
 )
@@ -10,6 +11,7 @@ type RelayTransport interface {
 	SetSubscriptionSsrc(ssrc uint32)
 	SetOnConnected(fn func(ip string, port int))
 	SetOnReceive(fn func(data []byte))
+	SetOnLost(fn func())
 	ResendSubscriptions()
 	ConfigureRelays(relays []transport.RelayConfig)
 	Broadcast(data []byte)
@@ -31,6 +33,28 @@ func (m *CallManager) onRelayConnected() {
 		}
 	}
 	m.mu.Unlock()
+}
+
+// onRelayLost runs when the last relay link drops after media was up. There is
+// no relay reconnect, so the call is over: end it with a bare <terminate> so
+// the peer hangs up too instead of sitting on "Reconnecting" until its own
+// timeout.
+func (m *CallManager) onRelayLost() {
+	m.mu.Lock()
+	call := m.currentCall
+	live := call != nil && (call.StateData.State == core.CallStateActive || call.StateData.State == core.CallStateOnHold)
+	m.mu.Unlock()
+	if !live {
+		return
+	}
+	m.log.Warn("relay media lost, terminating call", "call_id", call.CallID)
+	// Off the pion callback goroutine: EndCall closes the remaining peer
+	// connections, which must not happen from inside their own callbacks.
+	go func() {
+		if m.CurrentCall() == call {
+			_ = m.EndCall(context.Background(), core.EndCallReasonFailed)
+		}
+	}()
 }
 
 func buildRelayConfigs(endpoints []core.RelayEndpoint) []transport.RelayConfig {
