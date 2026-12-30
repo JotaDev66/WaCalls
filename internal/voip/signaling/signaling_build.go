@@ -67,55 +67,25 @@ func BuildOfferStanza(ctx context.Context, sock Socket, callID string, callKey [
 	}, rawDevices, nil
 }
 
-func BuildAcceptStanza(ctx context.Context, sock Socket, callID string, callKey []byte, peerJid, callCreator types.JID) (waBinary.Node, error) {
-	if err := sock.AssertSessions(ctx, []types.JID{callCreator}, true); err != nil {
-		return waBinary.Node{}, fmt.Errorf("assert creator session: %w", err)
-	}
-
-	nodes, includeDeviceIdentity, err := sock.CreateParticipantNodes(ctx, []types.JID{callCreator}, callKey, waBinary.Attrs{"count": "0"})
-	if err != nil {
-		return waBinary.Node{}, fmt.Errorf("encrypt accept: %w", err)
-	}
-
-	encNode := extractEncFromParticipant(nodes)
-	if encNode == nil {
-		return waBinary.Node{}, fmt.Errorf("no enc node produced for accept")
-	}
-
-	acceptContent := []waBinary.Node{
-		{Tag: "audio", Attrs: waBinary.Attrs{"enc": "opus", "rate": "16000"}},
-		{Tag: "net", Attrs: waBinary.Attrs{"medium": "3"}},
-		*encNode,
-		{Tag: "encopt", Attrs: waBinary.Attrs{"keygen": "2"}},
-	}
-	if includeDeviceIdentity {
-		if di, ok := sock.AccountDeviceIdentityNode(); ok {
-			acceptContent = append(acceptContent, di)
-		}
-	}
+// BuildAcceptStanza uses the shape meowcaller sends: no <enc>,
+// net medium 2 and a metadata node, addressed to the exact device that sent the
+// offer.
+func BuildAcceptStanza(callID string, peerJid, callCreator types.JID) waBinary.Node {
 	return waBinary.Node{
 		Tag:   "call",
-		Attrs: waBinary.Attrs{"to": wanode.MustJID(wanode.CleanJID(peerJid.String())), "id": GenerateCallStanzaID()},
+		Attrs: waBinary.Attrs{"to": peerJid, "id": GenerateCallStanzaID()},
 		Content: []waBinary.Node{{
-			Tag:     "accept",
-			Attrs:   waBinary.Attrs{"call-id": callID, "call-creator": callCreator},
-			Content: acceptContent,
+			Tag:   "accept",
+			Attrs: waBinary.Attrs{"call-id": callID, "call-creator": callCreator},
+			Content: []waBinary.Node{
+				{Tag: "audio", Attrs: waBinary.Attrs{"enc": "opus", "rate": "16000"}},
+				{Tag: "net", Attrs: waBinary.Attrs{"medium": "2"}},
+				{Tag: "encopt", Attrs: waBinary.Attrs{"keygen": "2"}},
+				// A/B bucket list copied from meowcaller.
+				{Tag: "metadata", Attrs: waBinary.Attrs{"peer_abtest_bucket_id_list": "125208,94276"}},
+			},
 		}},
-	}, nil
-}
-
-func extractEncFromParticipant(nodes []waBinary.Node) *waBinary.Node {
-	for _, n := range nodes {
-		if n.Tag == "enc" {
-			return &n
-		}
-		for _, c := range wanode.NodeChildren(&n) {
-			if c.Tag == "enc" {
-				return &c
-			}
-		}
 	}
-	return nil
 }
 
 func BuildTerminateStanza(peerJid types.JID, callID string, callCreator types.JID) waBinary.Node {
@@ -214,7 +184,7 @@ func BuildRelayLatencyStanza(peerJid types.JID, callID string, callCreator types
 		content = append(content, waBinary.Node{Tag: "destination", Content: dst})
 	}
 
-	return callWrap(wanode.MustJID(wanode.CleanJID(peerJid.String())), waBinary.Node{
+	return callWrap(peerJid, waBinary.Node{
 		Tag:     "relaylatency",
 		Attrs:   waBinary.Attrs{"call-id": callID, "call-creator": callCreator},
 		Content: content,

@@ -21,7 +21,7 @@ export const useAcceptCall = (micId: string | null) => {
       }
       try {
         const conn = await openCall(vars.sid, callId, mic);
-        registerOwnConnection(callId, conn);
+        registerOwnConnection(vars.sid, callId, conn);
       } catch (wrtcErr) {
         mic.getTracks().forEach((track) => track.stop());
         try {
@@ -29,12 +29,12 @@ export const useAcceptCall = (micId: string | null) => {
         } catch {}
         throw wrtcErr;
       }
-      clearIncoming();
+      clearIncoming(vars.sid, vars.callId);
       return callId;
     },
-    onError: (e: Error) => {
+    onError: (e: Error, vars) => {
       if (e.message.includes("409")) {
-        clearIncoming();
+        clearIncoming(vars.sid, vars.callId);
         return;
       }
       toast.error(micErrorMessage(e, t.calls) ?? e.message);

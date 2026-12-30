@@ -190,10 +190,7 @@ func (m *CallManager) AcceptCall(ctx context.Context, callID string) error {
 	m.mu.Unlock()
 
 	if key != nil {
-		acceptNode, err := signaling.BuildAcceptStanza(ctx, m.sock, callID, key, peer, creator)
-		if err != nil {
-			m.log.Error("build accept failed", "err", err)
-		} else if err := m.sock.SendNode(ctx, acceptNode); err != nil {
+		if err := m.sock.SendNode(ctx, signaling.BuildAcceptStanza(callID, peer, creator)); err != nil {
 			m.log.Error("accept send error", "err", err)
 		}
 	}

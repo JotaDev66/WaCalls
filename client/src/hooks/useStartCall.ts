@@ -21,7 +21,7 @@ export const useStartCall = (sid: string, micId: string | null) => {
       }
       try {
         const conn = await openCall(sid, callId, mic);
-        registerOwnConnection(callId, conn);
+        registerOwnConnection(sid, callId, conn);
       } catch (err) {
         mic.getTracks().forEach((track) => track.stop());
         try {

@@ -30,7 +30,7 @@ func TestOwnerActiveCall(t *testing.T) {
 		t.Fatalf("empty owner must return empty, got %q", got)
 	}
 
-	b.EndCall("c1", "done")
+	b.EndCall("s1", "c1", "done")
 	if got := b.OwnerActiveCall("op-A"); got != "" {
 		t.Fatalf("op-A's call ended, expected empty, got %q", got)
 	}
@@ -39,14 +39,14 @@ func TestOwnerActiveCall(t *testing.T) {
 func TestSetOwnerEmptyIsNoClaim(t *testing.T) {
 	b := NewBroker(nil, slog.Default())
 	b.UpsertCall(CallRecord{SessionID: "s1", CallID: "c1", Status: StatusRinging})
-	if !b.SetOwner("c1", "") {
+	if !b.SetOwner("s1", "c1", "") {
 		t.Fatal("empty owner accept must proceed")
 	}
-	c, _ := b.GetCall("c1")
+	c, _ := b.GetCall("s1", "c1")
 	if c.Owner != nil {
 		t.Fatalf("empty owner must not claim, got %q", *c.Owner)
 	}
-	if !b.SetOwner("c1", "op-A") {
+	if !b.SetOwner("s1", "c1", "op-A") {
 		t.Fatal("real claim after anonymous accept must succeed")
 	}
 	if got := b.OwnerActiveCall("op-A"); got != "c1" {
@@ -103,7 +103,7 @@ func TestEndCallPersistsRecord(t *testing.T) {
 	fake := &fakeRecordStore{}
 	b := NewBroker(fake, slog.Default())
 	b.UpsertCall(CallRecord{SessionID: "s1", CallID: "c1", Direction: "inbound", Peer: "p", StartedAt: 100, Status: StatusConnected})
-	b.EndCall("c1", "user_ended")
+	b.EndCall("s1", "c1", "user_ended")
 
 	recs, _ := fake.List(context.Background(), "s1", 10, core.HistoryCursor{})
 	if len(recs) != 1 || recs[0].CallID != "c1" || recs[0].EndReason != "user_ended" || recs[0].EndedAt == 0 {
@@ -253,9 +253,41 @@ func TestServeSSESendsSnapshotToNewSubscriber(t *testing.T) {
 func TestNilRecordStoreIsSafe(t *testing.T) {
 	b := NewBroker(nil, slog.Default())
 	b.UpsertCall(CallRecord{SessionID: "s1", CallID: "c1", Status: StatusRinging})
-	b.EndCall("c1", "declined")
+	b.EndCall("s1", "c1", "declined")
 	rows, _, err := b.HistoryRows(context.Background(), "", 10, core.HistoryCursor{})
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("nil store must yield empty history without error, got %+v err %v", rows, err)
+	}
+}
+
+func TestSameCallIDInTwoSessions(t *testing.T) {
+	for _, calleeFirst := range []bool{false, true} {
+		b := NewBroker(nil, slog.Default())
+		caller := CallRecord{SessionID: "caller", CallID: "c9", Owner: ownerPtr("op-A"), Status: StatusRinging}
+		callee := CallRecord{SessionID: "callee", CallID: "c9", Status: StatusRinging}
+		if calleeFirst {
+			b.UpsertCall(callee)
+			b.UpsertCall(caller)
+		} else {
+			b.UpsertCall(caller)
+			b.UpsertCall(callee)
+		}
+		if c, ok := b.GetCall("caller", "c9"); !ok || c.Owner == nil || *c.Owner != "op-A" {
+			t.Fatalf("calleeFirst=%v: caller record lost its owner: %+v", calleeFirst, c)
+		}
+		if id := b.OwnerActiveCall("op-A"); id != "c9" {
+			t.Fatalf("calleeFirst=%v: op-A should own c9, got %q", calleeFirst, id)
+		}
+		if !b.SetOwner("callee", "c9", "op-B") {
+			t.Fatalf("calleeFirst=%v: callee could not claim its own record", calleeFirst)
+		}
+		b.EndCall("callee", "c9", "cancelled")
+		if _, ok := b.GetCall("caller", "c9"); !ok {
+			t.Fatalf("calleeFirst=%v: ending the callee leg dropped the caller's call", calleeFirst)
+		}
+		b.EndCall("caller", "c9", "user_ended")
+		if _, ok := b.GetCall("caller", "c9"); ok {
+			t.Fatalf("calleeFirst=%v: caller leg did not end", calleeFirst)
+		}
 	}
 }

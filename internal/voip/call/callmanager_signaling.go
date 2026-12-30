@@ -109,6 +109,11 @@ func (m *CallManager) HandleCallAccept(ctx context.Context, node *waBinary.Node,
 		return
 	}
 
+	if !call.IsInitiator() {
+		m.leaveIfAnsweredElsewhere(call, peerJid)
+		return
+	}
+
 	if signaling.NeedsDecryption(info.Tag) {
 		peerKey, err := signaling.DecryptCallKeyInNode(ctx, m.sock, info.InnerNode, peerJid)
 		if err != nil {
@@ -171,6 +176,10 @@ func (m *CallManager) HandleCallAccept(ctx context.Context, node *waBinary.Node,
 	}
 	m.sendTransportUpdate(ctx, peerJid, creator, callID)
 	_ = m.sock.SendNode(ctx, signaling.BuildMuteV2Stanza(peerJid, callID, creator, 0))
+	// A retransmitted accept must not probe the relays again.
+	if firstAccept {
+		m.sendRelayLatencyProbes(ctx, peerJid, creator, callID)
+	}
 	if acceptMsgID := wanode.AttrString(node.Attrs, "id"); acceptMsgID != "" {
 		ourJid := m.sock.OwnLID()
 		if ourJid.IsEmpty() {
@@ -192,6 +201,27 @@ func (m *CallManager) HandleCallAccept(ctx context.Context, node *waBinary.Node,
 	}
 }
 
+// leaveIfAnsweredElsewhere handles an accept on an incoming call: it comes from
+// another device of the same account. A call that is only ringing here ends
+// locally, without sending anything; joining the media would mix our audio into
+// what the caller receives. A call already accepted here is left alone.
+func (m *CallManager) leaveIfAnsweredElsewhere(call *CallInfo, from types.JID) {
+	m.mu.Lock()
+	if call.StateData.State != core.CallStateIncomingRinging {
+		m.mu.Unlock()
+		return
+	}
+	m.log.Info("call answered on another device", "call_id", call.CallID, "from", from.String())
+	_ = call.ApplyTransition(Transition{Type: TransitionTerminated, Reason: core.EndCallReasonCancelled})
+	m.emitState()
+	m.mu.Unlock()
+
+	if m.OnEnded != nil {
+		m.OnEnded(call)
+	}
+	m.cleanupMedia()
+}
+
 func (m *CallManager) sendTransportUpdate(ctx context.Context, peer, creator types.JID, callID string) {
 	transport := waBinary.Node{
 		Tag:   "call",
@@ -206,6 +236,36 @@ func (m *CallManager) sendTransportUpdate(ctx context.Context, peer, creator typ
 		}},
 	}
 	_ = m.sock.SendNode(ctx, transport)
+}
+
+// sendRelayLatencyProbes is the caller half of the <relaylatency> exchange: one
+// probe per relay to the device that answered, which echoes it back (meowcaller
+// implements that answering half).
+func (m *CallManager) sendRelayLatencyProbes(ctx context.Context, peer, creator types.JID, callID string) {
+	var endpoints []core.RelayEndpoint
+	m.mu.Lock()
+	if call := m.currentCall; call != nil && call.IsInitiator() && call.RelayData != nil {
+		endpoints = append(endpoints, call.RelayData.Endpoints...)
+	}
+	m.mu.Unlock()
+
+	seen := map[string]bool{}
+	for _, ep := range endpoints {
+		if ep.RelayName == "" || seen[ep.RelayName] {
+			continue
+		}
+		seen[ep.RelayName] = true
+		latency := 30 // ms; placeholder when the relay reports no c2r_rtt
+		if ep.C2RRtt != nil {
+			latency = *ep.C2RRtt
+		}
+		entry := signaling.RelayLatencyEntry{RelayName: ep.RelayName, Latency: latency, AddressBytes: ep.AddressBytes}
+		probe := signaling.BuildRelayLatencyStanza(peer, callID, creator, []signaling.RelayLatencyEntry{entry}, nil)
+		if err := m.sock.SendNode(ctx, probe); err != nil {
+			m.log.Debug("relaylatency probe send failed", "call_id", callID, "err", err)
+			return
+		}
+	}
 }
 
 func (m *CallManager) HandleCallTransport(ctx context.Context, node *waBinary.Node, peerJid types.JID) {

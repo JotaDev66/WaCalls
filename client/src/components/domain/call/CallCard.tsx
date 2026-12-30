@@ -9,7 +9,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { attachMeter } from "@/lib/audio-meter";
-import { useCalls } from "@/stores/calls";
+import { callKey, useCalls } from "@/stores/calls";
 import { useDevices } from "@/stores/devices";
 import { useEndCall } from "@/hooks/useEndCall";
 import { useSetMute } from "@/hooks/useSetMute";
@@ -246,10 +246,11 @@ const ReconnectingNotice = () => {
 };
 
 export const CallCard = ({ call }: { call: CallSummary }) => {
-  const conn = useCalls((s) => s.ownConnections.get(call.callId));
-  const quality = useCalls((s) => s.quality.get(call.callId));
-  const marks = useCalls((s) => s.marks.get(call.callId));
-  const peerMuted = useCalls((s) => s.peerMuted.get(call.callId) ?? false);
+  const key = callKey(call.sessionId, call.callId);
+  const conn = useCalls((s) => s.ownConnections.get(key));
+  const quality = useCalls((s) => s.quality.get(key));
+  const marks = useCalls((s) => s.marks.get(key));
+  const peerMuted = useCalls((s) => s.peerMuted.get(key) ?? false);
   const outDeviceId = useDevices((s) => s.outId);
   const micId = useDevices((s) => s.micId);
   const endCall = useEndCall();

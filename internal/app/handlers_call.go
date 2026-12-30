@@ -115,7 +115,7 @@ func (s *Server) doAccept(sess *session.Session, w http.ResponseWriter, r *http.
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "operator already on a call"})
 		return
 	}
-	if !s.broker.SetOwner(id, owner) {
+	if !s.broker.SetOwner(sess.ID(), id, owner) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "claimed by another client"})
 		return
 	}
@@ -140,8 +140,8 @@ func (s *Server) handleCallGet(w http.ResponseWriter, r *http.Request) {
 	if sess == nil {
 		return
 	}
-	rec, ok := s.broker.GetCall(r.PathValue("id"))
-	if !ok || rec.SessionID != sess.ID() {
+	rec, ok := s.broker.GetCall(sess.ID(), r.PathValue("id"))
+	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such call"})
 		return
 	}
@@ -155,7 +155,7 @@ func (s *Server) doReject(sess *session.Session, w http.ResponseWriter, r *http.
 		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}
-	s.broker.EndCall(id, string(core.EndCallReasonDeclined))
+	s.broker.EndCall(sess.ID(), id, string(core.EndCallReasonDeclined))
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -192,7 +192,7 @@ func (s *Server) doMute(sess *session.Session, w http.ResponseWriter, r *http.Re
 func (s *Server) doEndCall(sess *session.Session, w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	_ = sess.EndCall(r.Context(), id)
-	s.broker.EndCall(id, string(core.EndCallReasonUserEnded))
+	s.broker.EndCall(sess.ID(), id, string(core.EndCallReasonUserEnded))
 	w.WriteHeader(http.StatusNoContent)
 }
 

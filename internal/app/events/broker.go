@@ -40,7 +40,7 @@ type subscriber struct {
 type Broker struct {
 	mu       sync.RWMutex
 	subs     map[*subscriber]struct{}
-	calls    map[string]*CallRecord
+	calls    map[callKey]*CallRecord
 	records  core.CallRecordStore
 	webhooks *webhookDispatcher
 	diag     *Recorder
@@ -55,7 +55,7 @@ func NewBroker(records core.CallRecordStore, log *slog.Logger) *Broker {
 	}
 	return &Broker{
 		subs:    map[*subscriber]struct{}{},
-		calls:   map[string]*CallRecord{},
+		calls:   map[callKey]*CallRecord{},
 		records: records,
 		log:     log,
 	}

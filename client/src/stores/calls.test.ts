@@ -86,27 +86,27 @@ describe("calls store event handlers", () => {
   it("call-list replaces the live calls and prunes orphaned quality entries", () => {
     useCalls.setState({
       quality: new Map([
-        ["c1", sample("c1")],
-        ["gone", sample("gone")],
+        ["s1:c1", sample("c1")],
+        ["s1:gone", sample("gone")],
       ]),
     });
     emit({ type: "call-list", calls: [row("c1"), row("c2")] });
 
     const st = useCalls.getState();
     expect(st.calls.map((c) => c.callId)).toEqual(["c1", "c2"]);
-    expect([...st.quality.keys()]).toEqual(["c1"]); // "gone" pruned, "c2" not seeded
+    expect([...st.quality.keys()]).toEqual(["s1:c1"]); // "gone" pruned, "c2" not seeded
   });
 
   it("call-quality is tracked for a live call", () => {
     emit({ type: "call-list", calls: [row("c1")] });
     emit(sample("c1"));
-    expect(useCalls.getState().quality.get("c1")?.rttMs).toBe(90);
+    expect(useCalls.getState().quality.get("s1:c1")?.rttMs).toBe(90);
   });
 
   it("ignores a call-quality sample for a call not in the live list", () => {
     emit({ type: "call-list", calls: [row("c1")] });
     emit(sample("ghost"));
-    expect(useCalls.getState().quality.has("ghost")).toBe(false);
+    expect(useCalls.getState().quality.has("s1:ghost")).toBe(false);
   });
 
   it("call-ended removes both the call and its quality entry", () => {
@@ -123,7 +123,7 @@ describe("calls store event handlers", () => {
 
     const st = useCalls.getState();
     expect(st.calls).toHaveLength(0);
-    expect(st.quality.has("c1")).toBe(false);
+    expect(st.quality.has("s1:c1")).toBe(false);
   });
 
   it("does not re-insert a straggler quality sample that races past call-ended", () => {
@@ -139,14 +139,14 @@ describe("calls store event handlers", () => {
     });
     emit(sample("c1")); // straggler arriving after the call already ended
 
-    expect(useCalls.getState().quality.has("c1")).toBe(false);
+    expect(useCalls.getState().quality.has("s1:c1")).toBe(false);
   });
 
   it("call-mark accumulates setup marks for a live call in arrival order", () => {
     emit({ type: "call-list", calls: [row("c1")] });
     emit(markEv("c1", "transport.ice", 12));
     emit(markEv("c1", "transport.dtls", 45));
-    const marks = useCalls.getState().marks.get("c1");
+    const marks = useCalls.getState().marks.get("s1:c1");
     expect(marks?.map((m) => m.mark)).toEqual([
       "transport.ice",
       "transport.dtls",
@@ -158,7 +158,7 @@ describe("calls store event handlers", () => {
     emit({ type: "call-list", calls: [row("c1")] });
     emit(markEv("c1", "transport.ice", 12));
     emit(markEv("c1", "transport.ice", 99)); // reconnect re-fires the phase
-    const marks = useCalls.getState().marks.get("c1");
+    const marks = useCalls.getState().marks.get("s1:c1");
     expect(marks).toHaveLength(1);
     expect(marks?.[0].elapsedMs).toBe(12);
   });
@@ -166,14 +166,14 @@ describe("calls store event handlers", () => {
   it("ignores a call-mark for a call not in the live list", () => {
     emit({ type: "call-list", calls: [row("c1")] });
     emit(markEv("ghost", "transport.ice", 12));
-    expect(useCalls.getState().marks.has("ghost")).toBe(false);
+    expect(useCalls.getState().marks.has("s1:ghost")).toBe(false);
   });
 
   it("tracks the relay sample for a live call and the latest event wins", () => {
     emit({ type: "call-list", calls: [row("c1")] });
     emit(relayEv("c1", "sfo1", 80));
     emit(relayEv("c1", "gru1", 24));
-    expect(useCalls.getState().relays.get("c1")).toEqual({
+    expect(useCalls.getState().relays.get("s1:c1")).toEqual({
       relayName: "gru1",
       rttMs: 24,
       hasRtt: true,
@@ -183,7 +183,7 @@ describe("calls store event handlers", () => {
   it("ignores a relay sample for a call not in the live list", () => {
     emit({ type: "call-list", calls: [row("c1")] });
     emit(relayEv("ghost", "gru1", 24));
-    expect(useCalls.getState().relays.has("ghost")).toBe(false);
+    expect(useCalls.getState().relays.has("s1:ghost")).toBe(false);
   });
 
   it("call-list prunes orphaned relay samples and call-ended clears them", () => {
@@ -208,15 +208,15 @@ describe("calls store event handlers", () => {
   it("tracks the peer mute state for a live call and the latest event wins", () => {
     emit({ type: "call-list", calls: [row("c1")] });
     emit(peerMuteEv("c1", true));
-    expect(useCalls.getState().peerMuted.get("c1")).toBe(true);
+    expect(useCalls.getState().peerMuted.get("s1:c1")).toBe(true);
     emit(peerMuteEv("c1", false));
-    expect(useCalls.getState().peerMuted.get("c1")).toBe(false);
+    expect(useCalls.getState().peerMuted.get("s1:c1")).toBe(false);
   });
 
   it("ignores a peer mute event for a call not in the live list", () => {
     emit({ type: "call-list", calls: [row("c1")] });
     emit(peerMuteEv("ghost", true));
-    expect(useCalls.getState().peerMuted.has("ghost")).toBe(false);
+    expect(useCalls.getState().peerMuted.has("s1:ghost")).toBe(false);
   });
 
   it("call-list prunes orphaned peer mute entries and call-ended clears them", () => {
@@ -242,7 +242,7 @@ describe("calls store event handlers", () => {
     emit({ type: "call-list", calls: [row("c1")] });
     emit(markEv("c1", "transport.ice", 12));
     emit({ type: "call-list", calls: [row("c2")] }); // c1 gone from the live set
-    expect(useCalls.getState().marks.has("c1")).toBe(false);
+    expect(useCalls.getState().marks.has("s1:c1")).toBe(false);
 
     emit({ type: "call-list", calls: [row("c2")] });
     emit(markEv("c2", "transport.ice", 20));
@@ -254,6 +254,24 @@ describe("calls store event handlers", () => {
       reason: "user_ended",
       endedAt: 3,
     });
-    expect(useCalls.getState().marks.has("c2")).toBe(false);
+    expect(useCalls.getState().marks.has("s1:c2")).toBe(false);
+  });
+
+  it("keeps the two legs of a call between sessions of this instance apart", () => {
+    const callee = { ...row("c9", "ringing"), sessionId: "s2" };
+    emit({ type: "call-list", calls: [row("c9"), callee] });
+    emit(sample("c9"));
+    emit({
+      type: "call-ended",
+      sessionId: "s2",
+      id: "c9",
+      owner: "",
+      reason: "cancelled",
+      endedAt: 2,
+    });
+
+    const st = useCalls.getState();
+    expect(st.calls.map((c) => c.sessionId)).toEqual(["s1"]);
+    expect(st.quality.has("s1:c9")).toBe(true);
   });
 });
