@@ -171,6 +171,10 @@ func (m *CallManager) HandleCallAccept(ctx context.Context, node *waBinary.Node,
 	}
 	m.sendTransportUpdate(ctx, peerJid, creator, callID)
 	_ = m.sock.SendNode(ctx, signaling.BuildMuteV2Stanza(peerJid, callID, creator, 0))
+	// A retransmitted accept must not probe the relays again.
+	if firstAccept {
+		m.sendRelayLatencyProbes(ctx, peerJid, creator, callID)
+	}
 	if acceptMsgID := wanode.AttrString(node.Attrs, "id"); acceptMsgID != "" {
 		ourJid := m.sock.OwnLID()
 		if ourJid.IsEmpty() {
@@ -206,6 +210,36 @@ func (m *CallManager) sendTransportUpdate(ctx context.Context, peer, creator typ
 		}},
 	}
 	_ = m.sock.SendNode(ctx, transport)
+}
+
+// sendRelayLatencyProbes is the caller half of the <relaylatency> exchange: one
+// probe per relay to the device that answered, which echoes it back (meowcaller
+// implements that answering half).
+func (m *CallManager) sendRelayLatencyProbes(ctx context.Context, peer, creator types.JID, callID string) {
+	var endpoints []core.RelayEndpoint
+	m.mu.Lock()
+	if call := m.currentCall; call != nil && call.IsInitiator() && call.RelayData != nil {
+		endpoints = append(endpoints, call.RelayData.Endpoints...)
+	}
+	m.mu.Unlock()
+
+	seen := map[string]bool{}
+	for _, ep := range endpoints {
+		if ep.RelayName == "" || seen[ep.RelayName] {
+			continue
+		}
+		seen[ep.RelayName] = true
+		latency := 30 // ms; placeholder when the relay reports no c2r_rtt
+		if ep.C2RRtt != nil {
+			latency = *ep.C2RRtt
+		}
+		entry := signaling.RelayLatencyEntry{RelayName: ep.RelayName, Latency: latency, AddressBytes: ep.AddressBytes}
+		probe := signaling.BuildRelayLatencyStanza(peer, callID, creator, []signaling.RelayLatencyEntry{entry}, nil)
+		if err := m.sock.SendNode(ctx, probe); err != nil {
+			m.log.Debug("relaylatency probe send failed", "call_id", callID, "err", err)
+			return
+		}
+	}
 }
 
 func (m *CallManager) HandleCallTransport(ctx context.Context, node *waBinary.Node, peerJid types.JID) {

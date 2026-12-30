@@ -184,7 +184,7 @@ func BuildRelayLatencyStanza(peerJid types.JID, callID string, callCreator types
 		content = append(content, waBinary.Node{Tag: "destination", Content: dst})
 	}
 
-	return callWrap(wanode.MustJID(wanode.CleanJID(peerJid.String())), waBinary.Node{
+	return callWrap(peerJid, waBinary.Node{
 		Tag:     "relaylatency",
 		Attrs:   waBinary.Attrs{"call-id": callID, "call-creator": callCreator},
 		Content: content,
