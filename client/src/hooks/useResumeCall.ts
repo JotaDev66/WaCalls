@@ -16,7 +16,7 @@ export const useResumeCall = (sid: string, micId: string | null) => {
       const mic = await acquireMic(micId);
       try {
         const conn = await openCall(sid, vars.callId, mic);
-        registerOwnConnection(vars.callId, conn);
+        registerOwnConnection(sid, vars.callId, conn);
       } catch (err) {
         mic.getTracks().forEach((track) => track.stop());
         throw err;

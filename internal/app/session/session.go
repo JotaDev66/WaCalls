@@ -110,14 +110,14 @@ func (s *Session) wireCall(callID string, cm *call.CallManager) {
 		if c.IsEnded() {
 			s.mgr.tracer.EndCall(c.CallID, endResult(c), string(c.StateData.EndReason), endDuration(c))
 			s.removeCall(c.CallID)
-			s.mgr.broker.EndCall(c.CallID, string(c.StateData.EndReason))
+			s.mgr.broker.EndCall(s.id, c.CallID, string(c.StateData.EndReason))
 			return
 		}
 		dir := "outbound"
 		if c.Direction == core.CallDirectionIncoming {
 			dir = "inbound"
 		}
-		existing, _ := s.mgr.broker.GetCall(c.CallID)
+		existing, _ := s.mgr.broker.GetCall(s.id, c.CallID)
 		if existing == nil {
 			s.mgr.tracer.StartCall(c.CallID, telemetry.CallAttrs{Session: s.id, Peer: c.PeerJid, Direction: dir})
 		}
@@ -140,7 +140,7 @@ func (s *Session) wireCall(callID string, cm *call.CallManager) {
 	cm.OnEnded = func(c *call.CallInfo) {
 		s.mgr.tracer.EndCall(c.CallID, endResult(c), string(c.StateData.EndReason), endDuration(c))
 		s.removeCall(c.CallID)
-		s.mgr.broker.EndCall(c.CallID, string(c.StateData.EndReason))
+		s.mgr.broker.EndCall(s.id, c.CallID, string(c.StateData.EndReason))
 	}
 	cm.OnPeerAudio = func(pcm16 []float32) {
 		if b := s.getBridge(callID); b != nil {

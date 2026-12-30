@@ -31,6 +31,17 @@ export const useCalls = create<State>(() => ({
   peerMuted: new Map(),
 }));
 
+// The same call id shows up in two sessions when both ends of a call are served
+// by this instance, so live calls are identified by session id plus call id.
+export const callKey = (sessionId: string, callId: string): string =>
+  `${sessionId}:${callId}`;
+
+const isCall = (
+  c: { sessionId: string; callId: string } | null,
+  sessionId: string,
+  callId: string,
+): boolean => c?.sessionId === sessionId && c.callId === callId;
+
 let wired = false;
 export const ensureCallsWired = (): void => {
   if (wired) return;
@@ -40,7 +51,9 @@ export const ensureCallsWired = (): void => {
       useCalls.setState((s) => {
         // call-list is the authoritative set of live calls; prune quality samples for calls no
         // longer present (e.g. a call ended while we were disconnected and missed its call-ended).
-        const ids = new Set(ev.calls.map((c) => c.callId));
+        const ids = new Set(
+          ev.calls.map((c) => callKey(c.sessionId, c.callId)),
+        );
         const quality = new Map([...s.quality].filter(([id]) => ids.has(id)));
         const marks = new Map([...s.marks].filter(([id]) => ids.has(id)));
         const relays = new Map([...s.relays].filter(([id]) => ids.has(id)));
@@ -52,10 +65,9 @@ export const ensureCallsWired = (): void => {
     } else if (ev.type === "call-status") {
       useCalls.setState((s) => ({
         calls: s.calls.map((c) =>
-          c.callId === ev.id
+          isCall(c, ev.sessionId, ev.id)
             ? {
                 ...c,
-                sessionId: ev.sessionId,
                 status: ev.status,
                 peer: ev.peer,
                 peerName: ev.peerName ?? c.peerName,
@@ -69,9 +81,9 @@ export const ensureCallsWired = (): void => {
       useCalls.setState((s) => {
         // Ignore a straggler sample that raced past call-ended: only track quality for a live call,
         // otherwise the entry would never be pruned.
-        if (!s.calls.some((c) => c.callId === ev.id)) return s;
+        if (!s.calls.some((c) => isCall(c, ev.sessionId, ev.id))) return s;
         const next = new Map(s.quality);
-        next.set(ev.id, {
+        next.set(callKey(ev.sessionId, ev.id), {
           rttMs: ev.rttMs,
           jitterMs: ev.jitterMs,
           lossFraction: ev.lossFraction,
@@ -81,11 +93,12 @@ export const ensureCallsWired = (): void => {
       });
     } else if (ev.type === "call-mark") {
       useCalls.setState((s) => {
-        if (!s.calls.some((c) => c.callId === ev.id)) return s;
-        const existing = s.marks.get(ev.id) ?? [];
+        if (!s.calls.some((c) => isCall(c, ev.sessionId, ev.id))) return s;
+        const key = callKey(ev.sessionId, ev.id);
+        const existing = s.marks.get(key) ?? [];
         if (existing.some((m) => m.mark === ev.mark)) return s; // keep the first of each phase
         const next = new Map(s.marks);
-        next.set(ev.id, [
+        next.set(key, [
           ...existing,
           { mark: ev.mark, elapsedMs: ev.elapsedMs },
         ]);
@@ -94,9 +107,9 @@ export const ensureCallsWired = (): void => {
     } else if (ev.type === "call-relay") {
       useCalls.setState((s) => {
         // Same straggler discipline as call-quality: only track a relay for a live call.
-        if (!s.calls.some((c) => c.callId === ev.id)) return s;
+        if (!s.calls.some((c) => isCall(c, ev.sessionId, ev.id))) return s;
         const next = new Map(s.relays);
-        next.set(ev.id, {
+        next.set(callKey(ev.sessionId, ev.id), {
           relayName: ev.relayName,
           rttMs: ev.rttMs,
           hasRtt: ev.hasRtt,
@@ -106,33 +119,34 @@ export const ensureCallsWired = (): void => {
     } else if (ev.type === "call-peer-mute") {
       useCalls.setState((s) => {
         // Same straggler discipline as call-quality: only track a live call's peer state.
-        if (!s.calls.some((c) => c.callId === ev.id)) return s;
+        if (!s.calls.some((c) => isCall(c, ev.sessionId, ev.id))) return s;
         const next = new Map(s.peerMuted);
-        next.set(ev.id, ev.muted);
+        next.set(callKey(ev.sessionId, ev.id), ev.muted);
         return { peerMuted: next };
       });
     } else if (ev.type === "call-ended") {
       useCalls.setState((s) => {
-        const conn = s.ownConnections.get(ev.id);
+        const key = callKey(ev.sessionId, ev.id);
+        const conn = s.ownConnections.get(key);
         if (conn) conn.close();
         const next = new Map(s.ownConnections);
-        next.delete(ev.id);
+        next.delete(key);
         const nextQuality = new Map(s.quality);
-        nextQuality.delete(ev.id);
+        nextQuality.delete(key);
         const nextMarks = new Map(s.marks);
-        nextMarks.delete(ev.id);
+        nextMarks.delete(key);
         const nextRelays = new Map(s.relays);
-        nextRelays.delete(ev.id);
+        nextRelays.delete(key);
         const nextPeerMuted = new Map(s.peerMuted);
-        nextPeerMuted.delete(ev.id);
+        nextPeerMuted.delete(key);
         return {
-          calls: s.calls.filter((c) => c.callId !== ev.id),
+          calls: s.calls.filter((c) => !isCall(c, ev.sessionId, ev.id)),
           ownConnections: next,
           quality: nextQuality,
           marks: nextMarks,
           relays: nextRelays,
           peerMuted: nextPeerMuted,
-          incoming: s.incoming?.callId === ev.id ? null : s.incoming,
+          incoming: isCall(s.incoming, ev.sessionId, ev.id) ? null : s.incoming,
         };
       });
       void queryClient.invalidateQueries({ queryKey: queryKeys.history });
@@ -149,7 +163,7 @@ export const ensureCallsWired = (): void => {
       });
     } else if (ev.type === "incoming-claimed") {
       useCalls.setState((s) =>
-        s.incoming?.callId === ev.id ? { incoming: null } : s,
+        isCall(s.incoming, ev.sessionId, ev.id) ? { incoming: null } : s,
       );
     }
   });
@@ -158,12 +172,19 @@ export const ensureCallsWired = (): void => {
 export const isMine = (call: CallSummary): boolean =>
   call.owner === getClientId();
 
-export const registerOwnConnection = (id: string, conn: OpenCall): void => {
+export const registerOwnConnection = (
+  sessionId: string,
+  callId: string,
+  conn: OpenCall,
+): void => {
   useCalls.setState((s) => {
     const next = new Map(s.ownConnections);
-    next.set(id, conn);
+    next.set(callKey(sessionId, callId), conn);
     return { ownConnections: next };
   });
 };
 
-export const clearIncoming = (): void => useCalls.setState({ incoming: null });
+export const clearIncoming = (sessionId: string, callId: string): void =>
+  useCalls.setState((s) =>
+    isCall(s.incoming, sessionId, callId) ? { incoming: null } : s,
+  );

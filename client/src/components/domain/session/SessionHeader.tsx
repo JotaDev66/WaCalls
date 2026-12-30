@@ -19,7 +19,7 @@ import {
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { deleteSession, logoutSession, pairSession } from "@/services/sessions";
 import { openRenameSession } from "@/stores/session-name-dialog";
-import { useCalls } from "@/stores/calls";
+import { callKey, useCalls } from "@/stores/calls";
 import { useNav } from "@/stores/nav";
 import { sessionStateTone, sessionStatePulse } from "@/lib/status";
 import { initials } from "@/lib/initials";
@@ -37,9 +37,11 @@ export const SessionHeader = ({ session }: { session: SessionInfo }) => {
       (c) =>
         c.sessionId === session.id &&
         c.status !== "ended" &&
-        s.relays.has(c.callId),
+        s.relays.has(callKey(c.sessionId, c.callId)),
     );
-    return live ? s.relays.get(live.callId) : undefined;
+    return live
+      ? s.relays.get(callKey(live.sessionId, live.callId))
+      : undefined;
   });
   const t = useT();
 

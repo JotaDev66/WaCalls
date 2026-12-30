@@ -34,6 +34,11 @@ type CallRecord struct {
 	EndReason    string     `json:"endReason,omitempty"`
 }
 
+// callKey identifies a live call. The same call id shows up in two sessions
+// when both ends of a call are served by this instance, and each session must
+// keep its own record.
+type callKey struct{ sessionID, callID string }
+
 func OwnerRef(owner string) *string {
 	if owner == "" {
 		return nil
@@ -42,13 +47,14 @@ func OwnerRef(owner string) *string {
 }
 
 func (b *Broker) UpsertCall(r CallRecord) {
+	key := callKey{r.SessionID, r.CallID}
 	b.mu.Lock()
 	var prev CallStatus
-	if old, ok := b.calls[r.CallID]; ok {
+	if old, ok := b.calls[key]; ok {
 		prev = old.Status
 	}
 	cp := r
-	b.calls[r.CallID] = &cp
+	b.calls[key] = &cp
 	b.mu.Unlock()
 	if r.Status != prev {
 		switch r.Status {
@@ -66,8 +72,8 @@ func (b *Broker) UpsertCall(r CallRecord) {
 	})
 }
 
-func (b *Broker) SetCallPhoto(callID, url string) {
-	rec, ok := b.GetCall(callID)
+func (b *Broker) SetCallPhoto(sessionID, callID, url string) {
+	rec, ok := b.GetCall(sessionID, callID)
 	if !ok || url == "" || rec.PeerPhotoURL == url {
 		return
 	}
@@ -75,10 +81,10 @@ func (b *Broker) SetCallPhoto(callID, url string) {
 	b.UpsertCall(*rec)
 }
 
-func (b *Broker) GetCall(id string) (*CallRecord, bool) {
+func (b *Broker) GetCall(sessionID, id string) (*CallRecord, bool) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	c, ok := b.calls[id]
+	c, ok := b.calls[callKey{sessionID, id}]
 	if !ok {
 		return nil, false
 	}
@@ -86,13 +92,13 @@ func (b *Broker) GetCall(id string) (*CallRecord, bool) {
 	return &cp, true
 }
 
-func (b *Broker) SetOwner(id, owner string) bool {
+func (b *Broker) SetOwner(sessionID, id, owner string) bool {
 	if owner == "" {
 		return true
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	c, ok := b.calls[id]
+	c, ok := b.calls[callKey{sessionID, id}]
 	if !ok {
 		return false
 	}
@@ -103,23 +109,27 @@ func (b *Broker) SetOwner(id, owner string) bool {
 	return true
 }
 
+// OwnerActiveCall returns the call id of the owner's live call, or "" if there
+// is none. It deliberately ignores the session: the two legs of a call between
+// local sessions share the id, and one operator may hold both.
 func (b *Broker) OwnerActiveCall(owner string) string {
 	if owner == "" {
 		return ""
 	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	for id, c := range b.calls {
+	for key, c := range b.calls {
 		if c.Owner != nil && *c.Owner == owner && c.Status != StatusEnded {
-			return id
+			return key.callID
 		}
 	}
 	return ""
 }
 
-func (b *Broker) EndCall(id, reason string) {
+func (b *Broker) EndCall(sessionID, id, reason string) {
+	key := callKey{sessionID, id}
 	b.mu.Lock()
-	c, ok := b.calls[id]
+	c, ok := b.calls[key]
 	if !ok {
 		b.mu.Unlock()
 		return
@@ -129,9 +139,8 @@ func (b *Broker) EndCall(id, reason string) {
 	c.EndedAt = &now
 	c.EndReason = reason
 	ended := *c
-	delete(b.calls, id)
+	delete(b.calls, key)
 	owner := c.Owner
-	sessionID := c.SessionID
 	b.mu.Unlock()
 
 	b.webhooks.enqueue("call.ended", ended)

@@ -8,5 +8,5 @@ export const useRejectCall = () =>
     mutationFn: (vars: { sid: string; callId: string }) =>
       rejectCall(vars.sid, vars.callId),
     onError: (e: Error) => toast.error(e.message),
-    onSettled: () => clearIncoming(),
+    onSettled: (_data, _err, vars) => clearIncoming(vars.sid, vars.callId),
   });
