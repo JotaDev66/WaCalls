@@ -109,6 +109,11 @@ func (m *CallManager) HandleCallAccept(ctx context.Context, node *waBinary.Node,
 		return
 	}
 
+	if !call.IsInitiator() {
+		m.leaveIfAnsweredElsewhere(call, peerJid)
+		return
+	}
+
 	if signaling.NeedsDecryption(info.Tag) {
 		peerKey, err := signaling.DecryptCallKeyInNode(ctx, m.sock, info.InnerNode, peerJid)
 		if err != nil {
@@ -194,6 +199,27 @@ func (m *CallManager) HandleCallAccept(ctx context.Context, node *waBinary.Node,
 	} else if relayData != nil {
 		m.connectRelays(relayData.Endpoints)
 	}
+}
+
+// leaveIfAnsweredElsewhere handles an accept on an incoming call: it comes from
+// another device of the same account. A call that is only ringing here ends
+// locally, without sending anything; joining the media would mix our audio into
+// what the caller receives. A call already accepted here is left alone.
+func (m *CallManager) leaveIfAnsweredElsewhere(call *CallInfo, from types.JID) {
+	m.mu.Lock()
+	if call.StateData.State != core.CallStateIncomingRinging {
+		m.mu.Unlock()
+		return
+	}
+	m.log.Info("call answered on another device", "call_id", call.CallID, "from", from.String())
+	_ = call.ApplyTransition(Transition{Type: TransitionTerminated, Reason: core.EndCallReasonCancelled})
+	m.emitState()
+	m.mu.Unlock()
+
+	if m.OnEnded != nil {
+		m.OnEnded(call)
+	}
+	m.cleanupMedia()
 }
 
 func (m *CallManager) sendTransportUpdate(ctx context.Context, peer, creator types.JID, callID string) {
