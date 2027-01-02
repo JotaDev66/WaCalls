@@ -1,6 +1,6 @@
 # Troubleshooting WaCalls
 
-**Files:** [`internal/app/webrtc.go`](../internal/app/webrtc.go), [`internal/voip/transport/sctprelay.go`](../internal/voip/transport/sctprelay.go), [`internal/app/auth.go`](../internal/app/auth.go)
+**Files:** [`internal/browser/api.go`](../internal/browser/api.go), [`internal/voip/transport/sctprelay.go`](../internal/voip/transport/sctprelay.go), [`internal/app/auth.go`](../internal/app/auth.go)
 
 Each entry is stated as symptom, then cause, then fix.
 

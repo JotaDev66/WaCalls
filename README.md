@@ -74,6 +74,8 @@ concurrent 1:1 calls** at once - one per browser operator - routed independently
 | Path | Responsibility |
 |---|---|
 | `cmd/server` | HTTP/SSE broker, session manager + store, WebRTC bridge, process lifecycle |
+| `calls` | Public Go API: the call engine on a whatsmeow client owned by the importing program |
+| `internal/browser` | WebRTC leg that carries PCM between a web page and the engine |
 | `internal/wa` | `signaling.Socket` impl - sends/receives `<call>` stanzas via whatsmeow |
 | `internal/voip/core` | Domain types and constants (whatsmeow-free, lint-enforced) |
 | `internal/voip/wanode` | Shared WhatsApp-node and JID helpers |
@@ -374,6 +376,26 @@ cd client && npm run build    # client type-check + production build
 ```
 
 ---
+
+## Use as a Go library
+
+The `calls` package exposes the engine to other Go programs: it places and answers
+calls on a `whatsmeow` client your program already owns, and hands you 16 kHz mono
+PCM in both directions. Everything else stays internal.
+
+```go
+var eng *calls.Engine
+eng = calls.New(client, calls.Options{Handler: calls.Handler{
+	OnIncoming:  func(c calls.Call) { go eng.Accept(ctx, c.ID) },
+	OnPeerAudio: func(id string, pcm []float32) { /* 16 kHz mono */ },
+}})
+client.AddEventHandler(func(evt any) { eng.HandleEvent(evt) })
+
+id, err := eng.Start(ctx, peer) // place a call
+eng.FeedPCM(id, pcm)            // speak, at real-time pace
+```
+
+`AttachBrowser` connects a web page to a call instead, like the bundled client does.
 
 ## Extending: telemetry and metering
 
