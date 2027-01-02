@@ -1,4 +1,4 @@
-package app
+package browser
 
 import (
 	"net"
@@ -10,7 +10,7 @@ import (
 )
 
 func TestBuildBrowserAPIDefault(t *testing.T) {
-	api, err := buildBrowserAPI(0, nil)
+	api, err := NewAPI(0, nil)
 	if err != nil || api == nil {
 		t.Fatalf("default api: got (%v, %v)", api, err)
 	}
@@ -23,7 +23,7 @@ func TestBuildBrowserAPIMux(t *testing.T) {
 	port := freeUDPPort(t)
 	const publicIP = "203.0.113.10"
 
-	api, err := buildBrowserAPI(port, []string{publicIP})
+	api, err := NewAPI(port, []string{publicIP})
 	if err != nil {
 		t.Fatalf("buildBrowserAPI: %v", err)
 	}

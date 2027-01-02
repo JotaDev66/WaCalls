@@ -13,6 +13,7 @@ import (
 	"wacalls/internal/app/config"
 	"wacalls/internal/app/events"
 	"wacalls/internal/app/session"
+	"wacalls/internal/browser"
 	"wacalls/internal/store"
 	"wacalls/internal/telemetry"
 	"wacalls/internal/voip/core"
@@ -91,7 +92,7 @@ func NewServer(ctx context.Context, cfg config.Config, obsFactory func(string) c
 		return nil, errors.New("no admin configured: set WACALLS_ADMIN_USER and WACALLS_ADMIN_PASSWORD to create the initial admin")
 	}
 
-	api, err := buildBrowserAPI(cfg.WebRTCUDPPort, cfg.PublicIPs)
+	api, err := browser.NewAPI(cfg.WebRTCUDPPort, cfg.PublicIPs)
 	if err != nil {
 		return nil, err
 	}

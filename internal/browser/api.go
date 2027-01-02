@@ -1,4 +1,4 @@
-package app
+package browser
 
 import (
 	"os"
@@ -8,7 +8,9 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
-func buildBrowserAPI(udpPort int, externalIPs []string) (*webrtc.API, error) {
+// NewAPI builds the WebRTC API for browser legs. With a UDP port, all legs share it, which is what a
+// container or a firewalled host needs; externalIPs replaces the host candidates behind NAT.
+func NewAPI(udpPort int, externalIPs []string) (*webrtc.API, error) {
 	if udpPort <= 0 {
 		return webrtc.NewAPI(), nil
 	}
